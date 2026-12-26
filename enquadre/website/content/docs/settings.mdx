@@ -1,0 +1,43 @@
+---
+title: Settings
+description: The settings window and the plain-text settings file.
+---
+
+Choose **Settings...** in the tray menu. Every change saves at once.
+
+| Section | Settings |
+| --- | --- |
+| Shortcut | The capture shortcut, quick copy, quick save and the delay before capture |
+| Capture screen | Snap to windows, Magnifier, Include cursor, Icon-only buttons |
+| Saving | Ask where to save, default save folder, and JPEG quality |
+| After capture | The command to run after every copy or save, Capture sounds (off by default), and Tray notifications on Windows or Notifications on Linux |
+| Text recognition | System OCR (Windows native, macOS native, or Tesseract) or PaddleOCR |
+
+**Include cursor** draws the pointer into captures on Windows, X11, and wlroots Wayland compositors.
+
+On macOS, Enquadre lives in the menu bar and hides its Dock icon by default. Turn on **Show Dock icon** in Settings or the menu bar menu to keep it in the Dock.
+
+**Start with Windows**, named **Start at login** on macOS and Linux, adds Enquadre to the startup programs of your user account. The setting needs no admin rights. If you move the executable, turn the setting off and on again from the new location.
+
+## Capture shortcut
+
+The **Shortcut** section shows the capture shortcut as key caps. To change it, click the caps and press the keys you want. Enquadre saves them as soon as you press them. If Windows or another app already uses that combination, the window says so and waits for other keys.
+
+- To stop without a change, press **Esc** or **Enter**, or click anywhere else.
+- To go back to the default, click **Reset to** under the caps. The default is **Ctrl+PrtSc** on Windows, **Cmd+Shift+1** on macOS and **Ctrl+Shift+F9** on Linux with X11.
+
+Enquadre turns its shortcuts off while the settings window is open, so you can choose the current keys again. The new shortcut works as soon as you close the window.
+
+On Wayland, apps get no global shortcuts. Bind `Enquadre --capture` in your desktop's keyboard settings instead. **Copy command** copies the exact command for your install.
+
+## The settings file
+
+Settings are plain `name value` lines in `settings.txt`:
+
+| System | Folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\Enquadre` |
+| macOS | `~/Library/Application Support/Enquadre` |
+| Linux | `~/.config/Enquadre` |
+
+**Open settings file** in the settings window opens `settings.txt` in your text editor. To keep settings in another folder, set the `ENQUADRE_SETTINGS_DIR` environment variable to that folder.

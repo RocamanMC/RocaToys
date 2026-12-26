@@ -1,0 +1,72 @@
+---
+title: Editor
+description: Mark up a capture with arrows, text, redaction, crop, numbered steps and a frame.
+---
+
+To open the editor, use one of these:
+
+- **Edit** in the bar under a selection
+- **Open image...** or **Edit clipboard image** in the tray menu
+- the command `Enquadre <image>`
+
+To add another picture on top of the image, press **Ctrl+V** with an image on the clipboard or drop an image file on the window. The picture becomes a drawing that you can move, resize, and delete. To edit a different image instead, use **Open image...** or **Edit clipboard image** in the tray menu.
+
+The header has **Undo**, **Redo**, **Copy**, and **Save**. The arrow next to **Save** chooses PNG, JPEG, or WebP. The tools are in a floating dock. The panel below the dock holds the settings for the active tool or the selected drawing.
+
+On Linux, the editor uses its own header for window controls when the desktop supports client decorations. Drag an empty part of the header to move the window, double-click it to maximize or restore, and drag an edge or corner to resize. The desktop continues to manage window placement and tiling.
+
+## Drawings
+
+Drawings stay editable until you copy or save. Select a drawing to move it, resize it with its handles, change its style, reorder it, duplicate it, or delete it.
+
+Text, Rectangle, Arrow, and Pen share one color and one size. The last color swatch opens the custom color picker, where you can drag the color field, type or paste a hex value, copy the hex code, or pick a pixel from the image.
+
+- **Redact** covers an area with pixels, blur, or black. Use black to hide content completely. Pixels and blur can leave content readable.
+- **Crop** has Free, 1:1, 4:3, 16:9 and 9:16 presets.
+- **Frame** adds a background, padding, rounded corners, and a shadow. The background is one of ten presets, a custom color, or none. **Copy** and **Save** include the frame.
+- **Spotlight** dims everything outside a box.
+- **Numbered step** places numbered markers. Each click adds the next number.
+- **Color picker** samples any pixel from the image with a zoomed loupe, sets it as the active drawing color, and copies its `#RRGGBB` hex code.
+
+The editor remembers your last tool, colors, sizes, and export format. The export menu also sets the JPEG quality. WebP export is lossless.
+
+## Copy text
+
+**Copy text** puts the words in the image on the clipboard. Click the scan icon or press **Ctrl+Shift+C**.
+
+The first time you use **Copy text**, choose your system engine or **Download PaddleOCR**. The button shows the download size for your device. Enquadre reads the current capture and remembers your choice. You can also set your default engine directly under **Settings → Text recognition** and download PaddleOCR there or on first use.
+
+PaddleOCR runs offline after installation. The optional download is available on x64 Windows and on x64 or Arm64 macOS and Linux with glibc. On Windows, the worker requires the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). Flatpak and other unsupported installations use the system engine. Windows uses Windows.Media.Ocr, macOS uses Vision, and Linux uses Tesseract (installed separately).
+
+## Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| 1 or V, 2 or P, 3 or H, 4 or A, 5 or U | Select, Pen, Highlight, Arrow, Rectangle |
+| 6 or X, 7 or R, 8 or C, 9 or B, S, N, I | Text, Redact, Crop, Frame, Spotlight, Numbered step, Color picker |
+| Ctrl+Z | Undo |
+| Ctrl+Y or Ctrl+Shift+Z | Redo |
+| Ctrl+C | Copy the image |
+| Ctrl+S | Save the image in the chosen format |
+| Ctrl+Shift+S | Save as (always opens the save dialog) |
+| Ctrl+Shift+C | Copy the text in the image |
+| Ctrl+V | Paste an image as a drawing |
+| Delete | Delete the selection |
+| Ctrl+D | Duplicate the selection |
+| Ctrl+] | Bring the selection forward |
+| Ctrl+[ | Send the selection backward |
+| Arrow keys | Move the selection by a pixel (Shift: 10 px) |
+| ] | Rotate 90° |
+| F | Flip horizontally |
+| 0 | Reset crop, rotation, and flip |
+| Enter | Finish a crop. In text, start a new line. |
+| Escape or Ctrl+Enter | Finish the text |
+| = | Zoom in |
+| - | Zoom out |
+| Z | Fit the image to the window |
+| Ctrl+1 | Zoom to 100% |
+| Ctrl+wheel | Zoom. Without Ctrl, the wheel pans while zoomed in. |
+| ? | Keyboard shortcuts |
+| Escape | Close a menu, deselect, or close the editor |
+
+On macOS, use Cmd where the table says Ctrl.

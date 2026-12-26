@@ -1,0 +1,135 @@
+[package]
+name = "enquadre"
+version = "0.1.21"
+edition = "2024"
+description = "Lightweight screenshot tool for Windows, macOS and Linux: select, annotate, copy"
+license = "AGPL-3.0-only"
+repository = "https://github.com/Microck/enquadre"
+homepage = "https://enquadre.micr.dev"
+readme = "README.md"
+keywords = ["screenshot", "screen-capture", "annotation", "ocr", "gpui"]
+categories = ["multimedia::images", "gui"]
+# Only what a source build needs; website, packaging and CI stay out of the crate.
+include = ["/src", "/assets", "/build.rs", "/build", "/.cargo", "/README.md", "/LICENSE"]
+
+[[bin]]
+name = "Rocartes"
+path = "src/main.rs"
+
+[build-dependencies]
+ab_glyph = "0.2"
+usvg = { version = "0.45", default-features = false, features = ["text"] }
+roxmltree = "0.20"
+bsdiff = "0.2.1"
+libdeflater = "1.26"
+
+[dependencies]
+bsdiff = "0.2.1"
+minisign-verify = "0.3"
+miniz_oxide = "0.9"
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+# The annotation rasterizer reads a bundled static TrueType face.
+ab_glyph = { version = "0.2", default-features = false, features = ["libm"] }
+async-channel = "2"
+gpui = { version = "0.2.2", default-features = false }
+resvg = { version = "0.45", default-features = false }
+raw-window-handle = "0.6"
+image = { version = "0.25.9", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
+
+# Share image's decoder code between files and buffered image bytes.
+[patch.crates-io]
+image = { path = "vendor/image" }
+# Keep the full OpenEXR decoder while storing its large transfer tables compactly.
+exr = { path = "vendor/exr" }
+# The editor only uses SVG paths; allocate its graphics resources when the scene needs them.
+gpui = { path = "vendor/gpui" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Devices_Display",
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Networking_WinHttp",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_HiDpi",
+    "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"
+] }
+
+# Text recognition (Windows.Media.Ocr) and HDR desktop capture (DXGI/D3D11, delay-loaded).
+windows = { version = "0.61", features = [
+    "Foundation", "Foundation_Collections", "Graphics_Imaging", "Media_Ocr", "Storage_Streams",
+    "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi",
+    "Win32_System_WinRT"
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+# macOS and Linux: tray, hotkey, capture and clipboard for the tray process (see src/unix.rs).
+[target.'cfg(not(windows))'.dependencies]
+arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
+global-hotkey = { path = "vendor/global-hotkey" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui = { version = "0.2.2", default-features = false, features = ["x11", "wayland", "font-kit"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "screenshot"] }
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+libwayshot = { package = "libwayshot-xcap", version = "0.3.3" }
+percent-encoding = "2.3"
+pollster = "0.4"
+smithay-client-toolkit = { version = "0.20", default-features = false, features = ["xkbcommon"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+x11rb = { version = "0.13", features = ["image", "randr", "xfixes"] }
+xkeysym = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+xcap = "0.9"
+gpui = { version = "0.2.2", default-features = false, features = ["font-kit"] }
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSColorSpace", "NSCursor", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSMenu", "NSPanel", "NSRunningApplication", "NSResponder", "NSScreen", "NSSound", "NSTrackingArea", "NSView", "NSWindow", "objc2-core-graphics", "objc2-quartz-core"] }
+objc2-core-foundation = { version = "0.3", features = ["CFCGTypes", "CFData"] }
+objc2-core-graphics = { version = "0.3", features = ["CGColor", "CGColorSpace", "CGDataProvider", "CGImage", "CGWindow"] }
+objc2-quartz-core = { version = "0.3", features = ["CALayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSString", "NSValue"] }
+objc2-vision = { version = "0.3", features = ["VNRequest", "VNRequestHandler", "VNRecognizeTextRequest", "VNObservation", "VNTypes", "objc2-core-foundation"] }
+tray-icon = "0.27"
+
+# Compositing runs on every drag; keep image math fast in debug builds too.
+[profile.dev.package."*"]
+opt-level = 2
+[profile.dev]
+opt-level = 1
+
+[profile.release.package.enquadre]
+strip = "symbols"
+
+# The packaged builds on every platform (release.yml): smaller downloads, same speed where it
+# matters. `cargo build --release` stays the quick local build.
+[profile.dist]
+inherits = "release"
+panic = "abort"
+# Whole-program optimization removes unused codec code and duplicate embedded fonts.
+lto = "fat"
+# One codegen unit per crate shrinks the compressed downloads a little more.
+codegen-units = 1
+# Size-optimize the application and its dependencies.
+opt-level = "z"
+
+# Layout and software rasterization run on every frame.
+[profile.dist.package.gpui]
+opt-level = 2
+
+# Windows packaging has a tighter installed-size budget; qualify its speed separately.
+[profile.dist-windows]
+inherits = "dist"
+
+[profile.dist-windows.package.gpui]
+opt-level = "z"

@@ -1,0 +1,18 @@
+{
+  "title": "enquadre",
+  "pages": [
+    "index",
+    "---Get started---",
+    "install",
+    "linux",
+    "---Use enquadre---",
+    "capture",
+    "quick-actions",
+    "editor",
+    "after-capture",
+    "settings",
+    "---Develop---",
+    "building",
+    "benchmarks"
+  ]
+}

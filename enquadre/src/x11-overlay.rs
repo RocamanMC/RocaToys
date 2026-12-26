@@ -1,0 +1,659 @@
+//! The X11 connection owns the overlay, grabs and pixmap. Dropping it releases all three.
+use crate::{
+    chrome::{self, Action, Buttons},
+    protocol::{Outcome, Rect},
+    selector::{self, Key, Mods, Response, Selector},
+    settings::QuickActions,
+};
+use x11rb::{
+    CURRENT_TIME, NONE,
+    connection::Connection,
+    protocol::{Event, xproto::*},
+};
+
+type Error = Box<dyn std::error::Error>;
+use x11rb::protocol::render::{Color, ConnectionExt as _, CreatePictureAux, PictOp, Transform};
+use x11rb::rust_connection::RustConnection;
+
+struct Overlay {
+    scale: f32,
+    quick: QuickActions,
+    sel: Selector,
+    buttons: Buttons,
+}
+
+impl Overlay {
+    fn key(&mut self, sym: xkeysym::Keysym, event: KeyPressEvent) -> Response {
+        let ctrl_only = event.state
+            & (KeyButMask::CONTROL | KeyButMask::SHIFT | KeyButMask::MOD1 | KeyButMask::MOD4 | KeyButMask::MOD5)
+            == KeyButMask::CONTROL;
+        let plain = (event.state & (KeyButMask::CONTROL | KeyButMask::MOD1 | KeyButMask::MOD4)).bits() == 0;
+        let Some(key) = selector::from_keysym(sym, ctrl_only, plain) else {
+            return Response::Ignored;
+        };
+        if event.response_type & 127 == KEY_RELEASE_EVENT {
+            if key == Key::Space {
+                self.sel.space_up();
+            }
+            return Response::Ignored;
+        }
+        self.sel.key(
+            key,
+            Mods { shift: event.state.contains(KeyButMask::SHIFT), ctrl: event.state.contains(KeyButMask::CONTROL) },
+        )
+    }
+
+    fn bar(&self) -> chrome::BarLayout {
+        chrome::BarLayout::place(self.sel.rect(), self.sel.bounds(), self.buttons, self.scale)
+    }
+
+    /// The action button under `p` (image pixels of the active screen), while the bar shows.
+    fn button_at(&self, p: (i32, i32)) -> Option<usize> {
+        self.sel.selected.then(|| self.bar().button_at(p)).flatten()
+    }
+}
+
+/// All resources live on a private connection, including the input grabs.
+struct Frame<'a> {
+    c: &'a RustConnection,
+    original: Pixmap,
+    argb: Pixmap,
+    dim: Pixmap,
+    frame: Pixmap,
+    picture: u32,
+    zoom: u32,
+    sprite_format: u32,
+    sprite_gc: Gcontext,
+    gc: Gcontext,
+    window: Window,
+    width: u16,
+    height: u16,
+}
+
+/// Keep the full screenshot on the X server. Reading it into each short-lived capture
+/// thread leaves full-display buffers in the resident tray's allocator arenas.
+fn read_pixels(c: &RustConnection, argb: Pixmap, [x, y, right, bottom]: Rect) -> Result<image::RgbaImage, Error> {
+    let (w, h) = (u16::try_from(right - x)?, u16::try_from(bottom - y)?);
+    let mut pixels = c.get_image(ImageFormat::Z_PIXMAP, argb, x.try_into()?, y.try_into()?, w, h, u32::MAX)?.reply()?.data;
+    let little = c.setup().image_byte_order == ImageOrder::LSB_FIRST;
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        if little {
+            pixel.swap(0, 2);
+        } else {
+            pixel.rotate_left(1);
+        }
+        pixel[3] = 255;
+    }
+    image::RgbaImage::from_raw(w.into(), h.into(), pixels).ok_or_else(|| "invalid X11 image size".into())
+}
+
+impl Frame<'_> {
+    fn sprite(&self, destination: u32, x: i32, y: i32, sprite: chrome::Sprite) -> Result<(), Error> {
+        let (w, h) = (u16::try_from(sprite.width)?, u16::try_from(sprite.height)?);
+        let pixmap = self.c.generate_id()?;
+        let picture = self.c.generate_id()?;
+        self.c.create_pixmap(32, pixmap, self.original, w, h)?;
+        let mut pixels = sprite.rgba;
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        use x11rb::image::{BitsPerPixel, Image, ImageOrder::LsbFirst, ScanlinePad};
+        let image = Image::new(w, h, ScanlinePad::Pad32, 32, BitsPerPixel::B32, LsbFirst, pixels.into())?;
+        image.put(self.c, pixmap, self.sprite_gc, 0, 0)?;
+        self.c.render_create_picture(picture, pixmap, self.sprite_format, &CreatePictureAux::new())?;
+        self.c.render_composite(
+            PictOp::OVER,
+            picture,
+            NONE,
+            destination,
+            0,
+            0,
+            0,
+            0,
+            (x - sprite.inset) as i16,
+            (y - sprite.inset) as i16,
+            w,
+            h,
+        )?;
+        self.c.render_free_picture(picture)?;
+        self.c.free_pixmap(pixmap)?;
+        Ok(())
+    }
+
+    fn outline(&self, rect: [i32; 4], color: u32, line: u32) -> Result<(), Error> {
+        let [x, y, right, bottom] = rect;
+        let [_, r, g, b] = color.to_be_bytes();
+        let color =
+            Color { red: u16::from(r) * 257, green: u16::from(g) * 257, blue: u16::from(b) * 257, alpha: u16::MAX };
+        let rect = |x: i32, y: i32, w: u16, h: u16| Rectangle { x: x as i16, y: y as i16, width: w, height: h };
+        let (w, h) = ((right - x) as u16, (bottom - y) as u16);
+        let line = line as u16;
+        self.c.render_fill_rectangles(
+            PictOp::SRC,
+            self.picture,
+            color,
+            &[rect(x, y, w, line), rect(x, bottom - 1, w, line), rect(x, y, line, h), rect(right - 1, y, line, h)],
+        )?;
+        Ok(())
+    }
+
+    fn draw(&self, overlay: &Overlay) -> Result<(), Error> {
+        let c = self.c;
+        let sel = &overlay.sel;
+        let k = overlay.scale;
+        let line = k.round().max(1.) as u32;
+        c.copy_area(self.dim, self.frame, self.gc, 0, 0, 0, 0, self.width, self.height)?;
+        if let Some([x, y, right, bottom]) = sel.live() {
+            let (w, h) = (right - x, bottom - y);
+            c.copy_area(
+                self.original,
+                self.frame,
+                self.gc,
+                x as i16,
+                y as i16,
+                x as i16,
+                y as i16,
+                w as u16,
+                h as u16,
+            )?;
+            self.outline([x, y, right, bottom], 0xe07a95, line)?;
+            let badge = chrome::badge(k, &format!("{w} × {h}"));
+            let above = y - (6. * k) as i32 - badge.height as i32;
+            let bx = x.min(i32::from(self.width) - badge.width as i32).max(0);
+            self.sprite(self.picture, bx, if above >= 0 { above } else { y + (6. * k) as i32 }, badge)?;
+        }
+        if sel.selected {
+            let (x, y) = overlay.bar().origin;
+            self.sprite(self.picture, x, y, chrome::bar(k, overlay.buttons, sel.hot, sel.focus, sel.pressed))?;
+        } else if sel.loupe {
+            let (px, py) = sel.cursor;
+            let cell = (8. * k).round().max(2.) as i32;
+            let side = 15 * cell;
+            let gap = (20. * k) as i32;
+            let label = (48. * k) as i32;
+            let x = if px + gap + side <= self.width.into() { px + gap } else { px - gap - side };
+            let y = if py + gap + side + label <= self.height.into() { py + gap } else { py - gap - side - label };
+            let one = 1 << 16;
+            let transform = Transform {
+                matrix11: one / cell,
+                matrix13: (px - 7) * one,
+                matrix22: one / cell,
+                matrix23: (py - 7) * one,
+                matrix33: one,
+                ..Default::default()
+            };
+            c.render_set_picture_transform(self.zoom, transform)?;
+            c.render_composite(
+                PictOp::SRC,
+                self.zoom,
+                NONE,
+                self.picture,
+                0,
+                0,
+                0,
+                0,
+                x as i16,
+                y as i16,
+                side as u16,
+                side as u16,
+            )?;
+            self.outline([x, y, x + side, y + side], 0xe07a95, line)?;
+            let px_sample = px.clamp(0, i32::from(self.width) - 1);
+            let py_sample = py.clamp(0, i32::from(self.height) - 1);
+            let pixel = read_pixels(c, self.argb, [px_sample, py_sample, px_sample + 1, py_sample + 1])?;
+            let [r, g, b, _] = pixel.get_pixel(0, 0).0;
+            let [mr, mg, mb] = chrome::marker_on([r, g, b]);
+            self.outline(
+                [x + 7 * cell, y + 7 * cell, x + 8 * cell, y + 8 * cell],
+                u32::from_be_bytes([0, mr, mg, mb]),
+                line,
+            )?;
+            self.sprite(self.picture, x, y + side + (4. * k) as i32, chrome::loupe_badge(k, px, py, [r, g, b]))?;
+        }
+        c.copy_area(self.frame, self.window, self.gc, 0, 0, 0, 0, self.width, self.height)?;
+        c.flush()?;
+        Ok(())
+    }
+}
+
+/// Capture and input both use RandR root-window pixels, including on scaled desktops.
+pub fn capture(
+    include_cursor: bool,
+    quick: QuickActions,
+    last_for: impl FnOnce(&str) -> Option<Rect>,
+    on_ready: impl FnOnce(),
+    mut on_selection: impl FnMut(&image::RgbaImage, Rect, (i32, i32)),
+) -> Result<(Outcome, (i32, i32), String, u32), Error> {
+    use x11rb::protocol::randr::ConnectionExt as _;
+    let (c, index) = x11rb::connect(None)?;
+    let root = c.setup().roots[index].root;
+    let pointer = c.query_pointer(root)?;
+    let monitors = c.randr_get_monitors(root, true)?.reply()?;
+    let pointer = pointer.reply()?;
+    let position = (i32::from(pointer.root_x), i32::from(pointer.root_y));
+    let monitor = monitors
+        .monitors
+        .iter()
+        .find(|m| {
+            let (x, y) = (position.0 - i32::from(m.x), position.1 - i32::from(m.y));
+            (0..i32::from(m.width)).contains(&x) && (0..i32::from(m.height)).contains(&y)
+        })
+        .ok_or("no X11 monitor under the pointer")?;
+    let origin = (i32::from(monitor.x), i32::from(monitor.y));
+    let size = (u32::from(monitor.width), u32::from(monitor.height));
+    let freeze_span = crate::debug::span("x11.freeze");
+    let buffers = freeze(&c, index, origin, size, include_cursor)?;
+    freeze_span.finish_with(|| format!("{}x{} cursor={include_cursor}", size.0, size.1));
+    let name = String::from_utf8_lossy(&c.get_atom_name(monitor.name)?.reply()?.name).into_owned();
+    let resources = c.get_property(false, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, 0, u32::MAX)?.reply()?;
+    let scale = String::from_utf8_lossy(&resources.value)
+        .lines()
+        .find_map(|line| line.strip_prefix("Xft.dpi:")?.trim().parse::<f32>().ok().map(|dpi| dpi / 96.))
+        .filter(|scale| scale.is_finite() && *scale > 0.)
+        .unwrap_or(1.);
+    let targets_span = crate::debug::span("x11.window_targets");
+    let targets = window_targets(&c, root, origin, size)?;
+    targets_span.finish_with(|| format!("targets={}", targets.len()));
+    let mut sel = Selector::new(
+        (i32::from(monitor.width), i32::from(monitor.height)),
+        targets,
+        last_for(&name),
+        (3. * scale).round() as i32,
+    );
+    sel.instant = quick.any();
+    let overlay = Overlay { scale, quick, sel, buttons: Buttons::saved() };
+    let anchor = ((origin.0 as f32 / scale) as i32, (origin.1 as f32 / scale) as i32);
+    let (outcome, input_time) = select(&buffers, overlay, on_ready, |image, region| on_selection(image, region, anchor))?;
+    Ok((outcome, anchor, name, input_time))
+}
+
+/// EWMH orders clients bottom to top. Translate their bare client coordinates to the
+/// root because a window manager can put each client inside its own decoration window.
+fn window_targets(c: &RustConnection, root: Window, origin: (i32, i32), size: (u32, u32)) -> Result<Vec<Rect>, Error> {
+    let atom = c.intern_atom(false, b"_NET_CLIENT_LIST_STACKING")?.reply()?.atom;
+    let reply = c.get_property(false, root, atom, AtomEnum::WINDOW, 0, u32::MAX)?.reply()?;
+    let windows: Vec<_> = reply.value32().into_iter().flatten().collect();
+    let mut requests = Vec::with_capacity(windows.len());
+    for window in windows.into_iter().rev() {
+        requests.push((
+            c.get_window_attributes(window)?,
+            c.get_geometry(window)?,
+            c.translate_coordinates(window, root, 0, 0)?,
+        ));
+    }
+    let (w, h) = (size.0 as i32, size.1 as i32);
+    let mut targets = Vec::new();
+    for (attributes, geometry, position) in requests {
+        // A client may disappear between the stacking-list and geometry replies.
+        let (Ok(attributes), Ok(geometry), Ok(position)) = (attributes.reply(), geometry.reply(), position.reply())
+        else {
+            continue;
+        };
+        if attributes.map_state != MapState::VIEWABLE {
+            continue;
+        }
+        let (x, y) = (i32::from(position.dst_x) - origin.0, i32::from(position.dst_y) - origin.1);
+        let r = [x.max(0), y.max(0), (x + i32::from(geometry.width)).min(w), (y + i32::from(geometry.height)).min(h)];
+        if r[2] - r[0] > 8 && r[3] - r[1] > 8 {
+            targets.push(r)
+        }
+    }
+    targets.push([0, 0, w, h]);
+    Ok(targets)
+}
+
+fn freeze(
+    c: &RustConnection,
+    index: usize,
+    origin: (i32, i32),
+    size: (u32, u32),
+    include_cursor: bool,
+) -> Result<Frame<'_>, Error> {
+    let screen = &c.setup().roots[index];
+    let (w, h) = (u16::try_from(size.0)?, u16::try_from(size.1)?);
+    let depth = screen.root_depth;
+    let win = c.generate_id()?;
+    let pixmap = c.generate_id()?;
+    let gc = c.generate_id()?;
+    let create_original = c.create_pixmap(depth, pixmap, screen.root, w, h)?;
+    let create_gc = c.create_gc(
+        gc,
+        pixmap,
+        &CreateGCAux::new().graphics_exposures(0).subwindow_mode(SubwindowMode::INCLUDE_INFERIORS),
+    )?;
+    // Freeze on the X server. It can display its own copy before this process reads the pixels.
+    let freeze = c.copy_area(screen.root, pixmap, gc, origin.0.try_into()?, origin.1.try_into()?, 0, 0, w, h)?;
+    let pointer = EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
+    let mask = pointer | EventMask::KEY_PRESS | EventMask::KEY_RELEASE | EventMask::EXPOSURE;
+    c.create_window(
+        depth,
+        win,
+        screen.root,
+        origin.0.try_into()?,
+        origin.1.try_into()?,
+        w,
+        h,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        screen.root_visual,
+        &CreateWindowAux::new().background_pixmap(pixmap).override_redirect(1).event_mask(mask),
+    )?
+    .check()?;
+    if !include_cursor {
+        c.map_window(win)?;
+        c.flush()?;
+    }
+    let formats = c.render_query_pict_formats()?.reply()?;
+    create_original.check()?;
+    create_gc.check()?;
+    freeze.check()?;
+    crate::trace("x11-frozen-pixmap");
+    let format = formats.screens[index]
+        .depths
+        .iter()
+        .flat_map(|d| &d.visuals)
+        .find(|v| v.visual == screen.root_visual)
+        .ok_or("missing root picture format")?
+        .format;
+    let sprite_format = formats
+        .formats
+        .iter()
+        .find(|f| {
+            f.depth == 32
+                && f.direct.alpha_mask == 255
+                && (f.direct.alpha_shift, f.direct.red_shift, f.direct.green_shift, f.direct.blue_shift)
+                    == (24, 16, 8, 0)
+        })
+        .ok_or("missing ARGB32 picture format")?
+        .id;
+    let dim = c.generate_id()?;
+    let frame = c.generate_id()?;
+    let dim_picture = c.generate_id()?;
+    let picture = c.generate_id()?;
+    let zoom = c.generate_id()?;
+    let argb = c.generate_id()?;
+    let sprite_gc = c.generate_id()?;
+    c.create_pixmap(32, argb, screen.root, w, h)?;
+    let readback = c.generate_id()?;
+    c.render_create_picture(readback, argb, sprite_format, &CreatePictureAux::new())?;
+    c.create_gc(sprite_gc, argb, &CreateGCAux::new())?;
+    for (id, pic) in [(dim, dim_picture), (frame, picture)] {
+        c.create_pixmap(depth, id, screen.root, w, h)?;
+        c.render_create_picture(pic, id, format, &CreatePictureAux::new())?;
+    }
+    c.render_create_picture(zoom, pixmap, format, &CreatePictureAux::new())?;
+    c.render_set_picture_filter(zoom, b"nearest", &[])?;
+    let buffers = Frame {
+        c,
+        original: pixmap,
+        argb,
+        dim,
+        frame,
+        picture,
+        zoom,
+        sprite_format,
+        sprite_gc,
+        gc,
+        window: win,
+        width: w,
+        height: h,
+    };
+    if include_cursor {
+        use x11rb::protocol::xfixes::ConnectionExt as _;
+        c.xfixes_query_version(5, 0)?.reply()?;
+        let cursor = c.xfixes_get_cursor_image()?.reply()?;
+        let rgba = cursor
+            .cursor_image
+            .into_iter()
+            .flat_map(|argb| {
+                let [a, r, g, b] = argb.to_be_bytes();
+                [r, g, b, a]
+            })
+            .collect();
+        buffers.sprite(
+            zoom,
+            i32::from(cursor.x) - i32::from(cursor.xhot) - origin.0,
+            i32::from(cursor.y) - i32::from(cursor.yhot) - origin.1,
+            chrome::Sprite { width: cursor.width.into(), height: cursor.height.into(), inset: 0, rgba },
+        )?;
+        c.map_window(win)?;
+        c.flush()?;
+    }
+    c.copy_area(pixmap, dim, gc, 0, 0, 0, 0, w, h)?;
+    c.render_fill_rectangles(
+        PictOp::OVER,
+        dim_picture,
+        Color { red: 0, green: 0, blue: 0, alpha: 0x5959 },
+        &[Rectangle { x: 0, y: 0, width: w, height: h }],
+    )?;
+    // Display the dimmed snapshot directly while the selector prepares its first frame.
+    c.change_window_attributes(win, &ChangeWindowAttributesAux::new().background_pixmap(dim))?;
+    c.clear_area(false, win, 0, 0, w, h)?;
+    let keyboard = || -> Result<GrabStatus, Error> {
+        Ok(c.grab_keyboard(false, win, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC)?.reply()?.status)
+    };
+    // XGrabKey on the tray connection keeps its passive grab active until the
+    // shortcut key comes up. A fast capture can map while the user's key is still down.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        match keyboard()? {
+            GrabStatus::SUCCESS => break,
+            GrabStatus::ALREADY_GRABBED if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(4));
+            }
+            status => return Err(format!("could not grab X11 keyboard ({status:?})").into()),
+        }
+    }
+    let pointer_status =
+        c.grab_pointer(false, win, pointer, GrabMode::ASYNC, GrabMode::ASYNC, win, NONE, CURRENT_TIME)?.reply()?.status;
+    if pointer_status != GrabStatus::SUCCESS {
+        return Err(format!("could not grab X11 pointer ({pointer_status:?})").into());
+    }
+    // XRender converts the root visual (including 16-bit RGB) into one known readback layout.
+    c.render_composite(PictOp::SRC, zoom, NONE, readback, 0, 0, 0, 0, 0, 0, w, h)?;
+    c.render_free_picture(readback)?;
+    Ok(buffers)
+}
+
+fn select(
+    buffers: &Frame<'_>, mut overlay: Overlay, on_ready: impl FnOnce(),
+    mut on_selection: impl FnMut(&image::RgbaImage, Rect),
+) -> Result<(Outcome, u32), Error> {
+    let c = buffers.c;
+    let min = c.setup().min_keycode;
+    let keys = c.get_keyboard_mapping(min, c.setup().max_keycode - min + 1)?.reply()?;
+    let pos = c.query_pointer(buffers.window)?.reply()?;
+    overlay.sel.pointer_move((pos.win_x.into(), pos.win_y.into()), None);
+    crate::trace("x11-selector-ready");
+    let mut draw_stats = crate::debug::FrameStats::new("x11.draw");
+    {
+        let timer = crate::debug::start_frame();
+        buffers.draw(&overlay)?;
+        draw_stats.record_with(timer, || format!("{}x{} initial=true", buffers.width, buffers.height));
+    }
+    c.change_window_attributes(buffers.window, &ChangeWindowAttributesAux::new().background_pixmap(buffers.frame))?;
+    c.flush()?;
+    on_ready();
+    let mut response = Response::Ignored;
+    let mut input_time = 0;
+    let mut pending = None;
+    let mut crop: Option<(Rect, image::RgbaImage)> = None;
+    loop {
+        match response {
+            Response::Cancel => return Ok((Outcome::Cancel, input_time)),
+            Response::PickColor((px, py)) => {
+                let x = px.clamp(0, i32::from(buffers.width) - 1);
+                let y = py.clamp(0, i32::from(buffers.height) - 1);
+                let pixel = read_pixels(c, buffers.argb, [x, y, x + 1, y + 1])?;
+                let [r, g, b, _] = pixel.get_pixel(0, 0).0;
+                return Ok((Outcome::Color(chrome::format_hex([r, g, b])), input_time));
+            }
+            Response::Quick | Response::Done(_) => {
+                crate::trace("selection-finished");
+                let r = overlay.sel.rect();
+                let image = match crop.take() {
+                    Some((rect, image)) if rect == r => image,
+                    _ => {
+                        let read_span = crate::debug::span("x11.read_pixels");
+                        let image = read_pixels(c, buffers.argb, r)?;
+                        read_span.finish_with(|| format!("{}x{} preread=false", image.width(), image.height()));
+                        image
+                    }
+                };
+                crate::trace("crop-finished");
+                return Ok((match response {
+                    Response::Done(Action::Copy) => Outcome::Copy(image, r),
+                    Response::Done(Action::Save) => Outcome::Save(image, r),
+                    Response::Done(Action::Edit) => Outcome::Edit(image, r),
+                    _ => Outcome::Quick(image, r, overlay.quick),
+                }, input_time));
+            }
+            Response::Cursor | Response::Redraw => {
+                let timer = crate::debug::start_frame();
+                buffers.draw(&overlay)?;
+                draw_stats.record_with(timer, || format!("{}x{}", buffers.width, buffers.height));
+                // The frozen pixmap is immutable. Read settled selections while the
+                // action bar is visible, keeping Edit/Copy/Save free of X11 readback.
+                if overlay.sel.selected {
+                    let rect = overlay.sel.rect();
+                    if crop.as_ref().map(|(r, _)| *r) != Some(rect) {
+                        let read_span = crate::debug::span("x11.read_pixels");
+                        let image = read_pixels(c, buffers.argb, rect)?;
+                        read_span.finish_with(|| format!("{}x{} preread=true", image.width(), image.height()));
+                        on_selection(&image, rect);
+                        crop = Some((rect, image));
+                    }
+                } else {
+                    crop = None;
+                }
+            }
+            Response::Ignored => {}
+        }
+        let mut event = match pending.take() {
+            Some(event) => event,
+            None => c.wait_for_event()?,
+        };
+        // A mouse can deliver hundreds of motions per frame. Keep the newest position,
+        // but never consume a button or key transition out of order.
+        while matches!(event, Event::MotionNotify(_)) {
+            match c.poll_for_event()? {
+                Some(next @ Event::MotionNotify(_)) => event = next,
+                next => {
+                    pending = next;
+                    break;
+                }
+            }
+        }
+        // Preserve the server timestamp of the input that confirms Edit across the
+        // process handoff, so the window manager can apply its normal focus policy.
+        match &event {
+            Event::ButtonPress(e) | Event::ButtonRelease(e) => input_time = e.time,
+            Event::KeyPress(e) | Event::KeyRelease(e) => input_time = e.time,
+            _ => {}
+        }
+        response = match event {
+            Event::Expose(e) if e.count == 0 => {
+                c.copy_area(buffers.frame, buffers.window, buffers.gc, 0, 0, 0, 0, buffers.width, buffers.height)?;
+                c.flush()?;
+                Response::Ignored
+            }
+            Event::MotionNotify(e) => {
+                let p = (e.event_x.into(), e.event_y.into());
+                overlay.sel.pointer_move(p, overlay.button_at(p))
+            }
+            Event::ButtonPress(e) | Event::ButtonRelease(e) if e.detail == 1 => {
+                let p = (e.event_x.into(), e.event_y.into());
+                let hit = overlay.button_at(p);
+                if e.response_type & 127 == BUTTON_PRESS_EVENT {
+                    overlay.sel.pointer_down(p, hit)
+                } else {
+                    overlay.sel.pointer_up(p, hit)
+                }
+            }
+            Event::ButtonPress(e) if e.detail == 3 => overlay.sel.right_down(),
+            Event::ButtonRelease(e) if e.detail == 3 => overlay.sel.right_up(),
+            Event::KeyPress(e) | Event::KeyRelease(e) => {
+                let sym = keys.keysyms[usize::from(e.detail - min) * usize::from(keys.keysyms_per_keycode)];
+                overlay.key(xkeysym::Keysym::new(sym), e)
+            }
+            Event::Error(e) => return Err(format!("X11 overlay: {e:?}").into()),
+            _ => Response::Ignored,
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires an X server, run under xvfb-run"]
+    fn reads_only_selected_pixels_from_the_frozen_pixmap() -> Result<(), Error> {
+        let (c, screen) = x11rb::connect(None)?;
+        let pixmap = c.generate_id()?;
+        let gc = c.generate_id()?;
+        c.create_pixmap(32, pixmap, c.setup().roots[screen].root, 4, 3)?;
+        c.create_gc(gc, pixmap, &CreateGCAux::new())?;
+        // Off-screen colors with distinct channels expose coordinate and byte-order mistakes.
+        for (x, color) in [(0, 0x112233), (2, 0xa0b0c0)] {
+            c.change_gc(gc, &ChangeGCAux::new().foreground(color))?;
+            c.poly_fill_rectangle(pixmap, gc, &[Rectangle { x, y: 1, width: 2, height: 2 }])?;
+        }
+        let crop = read_pixels(&c, pixmap, [1, 1, 3, 3])?;
+        assert_eq!(crop.dimensions(), (2, 2));
+        let row = [0x11, 0x22, 0x33, 255, 0xa0, 0xb0, 0xc0, 255];
+        assert_eq!(crop.as_raw(), &row.repeat(2));
+        let sample = read_pixels(&c, pixmap, [3, 2, 4, 3])?;
+        assert_eq!(sample.as_raw(), &[0xa0, 0xb0, 0xc0, 255]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an X server, run under xvfb-run"]
+    fn right_click_cancels_the_x11_overlay_on_release() -> Result<(), Error> {
+        let (c, screen) = x11rb::connect(None)?;
+        let root = c.setup().roots[screen].root;
+        let buffers = freeze(&c, screen, (0, 0), (160, 120), false)?;
+        let send_button = |response_type: u8, detail: u8, x: i16, y: i16| -> Result<(), Error> {
+            let mask = if response_type == BUTTON_PRESS_EVENT {
+                EventMask::BUTTON_PRESS
+            } else {
+                EventMask::BUTTON_RELEASE
+            };
+            c.send_event(
+                false,
+                buffers.window,
+                mask,
+                ButtonPressEvent {
+                    response_type,
+                    detail,
+                    sequence: 0,
+                    time: CURRENT_TIME,
+                    root,
+                    event: buffers.window,
+                    child: NONE,
+                    root_x: x,
+                    root_y: y,
+                    event_x: x,
+                    event_y: y,
+                    state: KeyButMask::default(),
+                    same_screen: true,
+                },
+            )?;
+            Ok(())
+        };
+        // A stray release is ignored; a left drag aborted by right-press + left-release + right-release cancels.
+        send_button(BUTTON_RELEASE_EVENT, 3, 20, 20)?;
+        send_button(BUTTON_PRESS_EVENT, 1, 20, 20)?;
+        send_button(BUTTON_PRESS_EVENT, 3, 60, 60)?;
+        send_button(BUTTON_RELEASE_EVENT, 1, 60, 60)?;
+        send_button(BUTTON_RELEASE_EVENT, 3, 60, 60)?;
+        c.flush()?;
+
+        let mut sel = Selector::new((160, 120), vec![[0, 0, 160, 120]], None, 3);
+        sel.instant = true;
+        let overlay = Overlay { scale: 1., quick: QuickActions { copy: true, save: false }, sel, buttons: Buttons::Labeled };
+        assert!(matches!(select(&buffers, overlay, || {}, |_, _| {})?.0, Outcome::Cancel));
+        Ok(())
+    }
+}
