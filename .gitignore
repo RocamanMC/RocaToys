@@ -1,0 +1,17 @@
+# Compilación y binarios
+/target/
+/dist/
+**/target/
+*.pdb
+*.log
+
+# Archivos temporales y del sistema
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Borradores HTML de pruebas locales
+/*.html
+
+# No subir .git anidado si existiera
+enquadre/.git/

@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rocatoy-core",
+    "crates/rocatoy-app",
+    "crates/roca-locksmith",
+    "crates/roca-color",
+    "crates/roca-rename",
+]
+exclude = ["enquadre"]
+
+[patch.crates-io]
+gpui = { path = "enquadre/vendor/gpui" }
+image = { path = "enquadre/vendor/image" }
+exr = { path = "enquadre/vendor/exr" }
