@@ -41,7 +41,7 @@ pub fn find_module<'a>(
 }
 
 // ---------------------------------------------------------------------------
-// 1. Rocartes (externo: lanza E:\anti\RocaToys\enquadre\target\release\Rocartes.exe)
+// 1. Rocartes (externo: lanza E:\anti\RocaToys\rocartes\target\release\Rocartes.exe)
 // ---------------------------------------------------------------------------
 struct RocartesModule;
 
@@ -79,7 +79,7 @@ impl RocaModule for RocartesModule {
             .and_then(|p| p.parent().map(|d| d.join("Rocartes.exe")));
         let exe = local_exe
             .filter(|p| p.exists())
-            .unwrap_or_else(|| std::path::PathBuf::from(r"E:\anti\RocaToys\enquadre\target\release\Rocartes.exe"));
+            .unwrap_or_else(|| std::path::PathBuf::from(r"E:\anti\RocaToys\rocartes\target\release\Rocartes.exe"));
         let mut cmd = Command::new(exe);
         match action {
             "settings" => {

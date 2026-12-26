@@ -7,9 +7,9 @@ members = [
     "crates/roca-color",
     "crates/roca-rename",
 ]
-exclude = ["enquadre"]
+exclude = ["rocartes"]
 
 [patch.crates-io]
-gpui = { path = "enquadre/vendor/gpui" }
-image = { path = "enquadre/vendor/image" }
-exr = { path = "enquadre/vendor/exr" }
+gpui = { path = "rocartes/vendor/gpui" }
+image = { path = "rocartes/vendor/image" }
+exr = { path = "rocartes/vendor/exr" }

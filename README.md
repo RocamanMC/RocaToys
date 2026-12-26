@@ -12,11 +12,11 @@ Suite modular ligera para Windows (alternativa propia a PowerToys) hecha en **Ru
 | [`crates/roca-locksmith/`](crates/roca-locksmith) | **RocaLocksmith** (*Desbloqueador*) | ✅ Listo | *«¿Qué bloquea esto?»*: detecta procesos que retienen un archivo/carpeta (*Restart Manager*) y permite cerrarlos. |
 | [`crates/roca-rename/`](crates/roca-rename) | **RocaRename** | ✅ Listo | Renombrador y numerador en lote con vista previa, detección de conflictos y botón **Deshacer**. |
 | [`crates/rocapin/`](crates/rocapin) | **RocaPin** | 🟡 Independiente | *Always on Top* para ventanas (copiado desde `E:\anti\Utilidades\RocaPin`, pendiente de enlazar al panel). |
-| [`enquadre/`](enquadre) | **Rocartes** | ✅ Listo | Capturas de pantalla con tiradores, OCR, lupa y selector de color (fork propio de `enquadre`). |
+| [`rocartes/`](rocartes) | **Rocartes** | ✅ Listo | Capturas de pantalla con tiradores, OCR, lupa y selector de color. |
 | [`crates/image-resizer/`](crates/image-resizer) | **Image Resizer** | ⏳ Pendiente | Redimensionado, compresión y conversión en lote (`PNG`, `JPG`, `WEBP`, `AVIF`). |
 | [`assets/`](assets) | **Iconos y recursos** | — | Logos `.svg`, `.png` y `.ico` de RocaToys y sus utilidades. |
 
-## Compilar todo (excepto `enquadre` y `rocapin`)
+## Compilar todo (excepto `rocartes` y `rocapin`)
 
 ```powershell
 cargo build --workspace --release
