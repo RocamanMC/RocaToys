@@ -99,7 +99,7 @@ impl RocaModule for RocartesModule {
 }
 
 // ---------------------------------------------------------------------------
-// 2. RocaPin (próxima integración de E:\anti\Utilidades\RocaPin)
+// 2. RocaPin (externo: lanza rocapin.exe — Always on Top con auto-restauración)
 // ---------------------------------------------------------------------------
 struct RocaPinModule;
 
@@ -110,9 +110,9 @@ impl RocaModule for RocaPinModule {
             name: "RocaPin",
             description: "Always on Top mejorado con auto-restauración y modo semitransparente.",
             category: "Ventanas",
-            kind: ModuleKind::Native,
+            kind: ModuleKind::External,
             enabled_by_default: true,
-            ready: false,
+            ready: true,
         }
     }
 
@@ -131,6 +131,19 @@ impl RocaModule for RocaPinModule {
             kind: OptionKind::Toggle,
             default_value: OptionValue::Bool(true),
         }]
+    }
+
+    fn run(&self, _action: &str, _cfg: &ModuleConfig) -> Result<String, String> {
+        let exe = sibling_exe("rocapin.exe");
+        let exe = if exe.exists() {
+            exe
+        } else {
+            std::path::PathBuf::from(r"E:\anti\RocaToys\crates\rocapin\target\release\rocapin.exe")
+        };
+        Command::new(exe)
+            .spawn()
+            .map_err(|e| format!("No se pudo lanzar rocapin.exe: {e}"))?;
+        Ok("RocaPin abierto".to_owned())
     }
 }
 

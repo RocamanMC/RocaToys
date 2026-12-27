@@ -136,19 +136,86 @@ impl SettingsView {
             parts.push("Win".to_owned());
         }
         let main_key = match key.as_str() {
-            "printscreen" => "Impr Pant".to_owned(),
+            "printscreen" | "snapshot" | "prtsc" | "prtscr" => "Impr Pant".to_owned(),
             "space" => "Espacio".to_owned(),
             k => k.to_ascii_uppercase(),
         };
         parts.push(main_key);
         let shortcut = parts.join("+");
-        if let Some(mcfg) = self.cfg.modules.get_mut(&mod_id) {
-            mcfg.hotkeys.insert(hk_id, shortcut.clone());
+        self.finish_recording(&mod_id, &hk_id, shortcut, cx);
+    }
+
+    fn finish_recording(&mut self, mod_id: &str, hk_id: &str, shortcut: String, cx: &mut Context<Self>) {
+        if let Some(mcfg) = self.cfg.modules.get_mut(mod_id) {
+            mcfg.hotkeys.insert(hk_id.to_owned(), shortcut.clone());
         }
         self.recording = None;
         self.save_and_reload();
         self.status = Some(format!("Atajo guardado: {}", format_hotkey(&shortcut)));
         cx.notify();
+    }
+
+    fn start_recording(&mut self, mod_id: String, hk_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.recording = Some((mod_id.clone(), hk_id.clone()));
+        self.focus.focus(window);
+        cx.notify();
+
+        // Windows no siempre envía WM_KEYDOWN para Impr Pant (VK_SNAPSHOT);
+        // sondeamos GetAsyncKeyState mientras está grabando para capturarlo siempre
+        // (tanto solo como con Ctrl / Alt / Shift / Win).
+        cx.spawn(async move |this, cx| {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+                GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_SNAPSHOT,
+            };
+            let down = |vk: i32| unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 };
+            // Esperar a que suelte Impr Pant si ya estaba pulsada al hacer clic
+            let mut prev_prtsc = down(VK_SNAPSHOT as i32);
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(25))
+                    .await;
+                let still_recording = this
+                    .update(cx, |view, _| {
+                        view.recording
+                            .as_ref()
+                            .is_some_and(|(m, h)| m == &mod_id && h == &hk_id)
+                    })
+                    .unwrap_or(false);
+                if !still_recording {
+                    break;
+                }
+                let prtsc = down(VK_SNAPSHOT as i32);
+                if prtsc && !prev_prtsc {
+                    let mut parts: Vec<String> = Vec::new();
+                    if down(VK_CONTROL as i32) {
+                        parts.push("Ctrl".to_owned());
+                    }
+                    if down(VK_MENU as i32) {
+                        parts.push("Alt".to_owned());
+                    }
+                    if down(VK_SHIFT as i32) {
+                        parts.push("Shift".to_owned());
+                    }
+                    if down(VK_LWIN as i32) || down(VK_RWIN as i32) {
+                        parts.push("Win".to_owned());
+                    }
+                    parts.push("Impr Pant".to_owned());
+                    let shortcut = parts.join("+");
+                    let _ = this.update(cx, |view, cx| {
+                        if view
+                            .recording
+                            .as_ref()
+                            .is_some_and(|(m, h)| m == &mod_id && h == &hk_id)
+                        {
+                            view.finish_recording(&mod_id, &hk_id, shortcut, cx);
+                        }
+                    });
+                    break;
+                }
+                prev_prtsc = prtsc;
+            }
+        })
+        .detach();
     }
 
     fn switch_el(on: bool, p: &Palette) -> impl IntoElement {
@@ -325,9 +392,7 @@ impl SettingsView {
                                 .text_color(rgb(if is_recording { accent } else { text }))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.recording = Some((mid.clone(), hid.clone()));
-                                    this.focus.focus(window);
-                                    cx.notify();
+                                    this.start_recording(mid.clone(), hid.clone(), window, cx);
                                 }))
                                 .child(label_txt),
                         ),

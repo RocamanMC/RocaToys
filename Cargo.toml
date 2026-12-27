@@ -7,7 +7,7 @@ members = [
     "crates/roca-color",
     "crates/roca-rename",
 ]
-exclude = ["rocartes"]
+exclude = ["rocartes", "crates/rocapin"]
 
 [patch.crates-io]
 gpui = { path = "rocartes/vendor/gpui" }
