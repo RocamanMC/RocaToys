@@ -134,15 +134,15 @@ impl RocaModule for RocaPinModule {
     }
 
     fn run(&self, _action: &str, _cfg: &ModuleConfig) -> Result<String, String> {
-        let exe = sibling_exe("rocapin.exe");
+        let exe = sibling_exe("RocaPin.exe");
         let exe = if exe.exists() {
             exe
         } else {
-            std::path::PathBuf::from(r"E:\anti\RocaToys\crates\rocapin\target\release\rocapin.exe")
+            std::path::PathBuf::from(r"E:\anti\RocaToys\crates\rocapin\target\release\RocaPin.exe")
         };
         Command::new(exe)
             .spawn()
-            .map_err(|e| format!("No se pudo lanzar rocapin.exe: {e}"))?;
+            .map_err(|e| format!("No se pudo lanzar RocaPin.exe: {e}"))?;
         Ok("RocaPin abierto".to_owned())
     }
 }

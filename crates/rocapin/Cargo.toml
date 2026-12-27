@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 description = "Utilidad ligera para Windows: Always on Top con auto-restauración"
 
+[[bin]]
+name = "RocaPin"
+path = "src/main.rs"
+
 [dependencies]
 tray-icon = "0.19"
 muda = "0.15"
