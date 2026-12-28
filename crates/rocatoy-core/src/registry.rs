@@ -20,15 +20,30 @@ pub fn register_all() -> Vec<Box<dyn RocaModule>> {
 }
 
 fn sibling_exe(name: &str) -> std::path::PathBuf {
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join(name)));
-    if let Some(p) = beside.filter(|p| p.exists()) {
-        return p;
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let beside = dir.join(name);
+            if beside.exists() {
+                return beside;
+            }
+        }
     }
-    let release = std::path::PathBuf::from(r"E:\anti\RocaToys\target\release").join(name);
-    if release.exists() {
-        return release;
+    #[cfg(debug_assertions)]
+    {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
+        for rel in [
+            format!("dist/{name}"),
+            format!("target/release/{name}"),
+            format!("rocartes/target/release/{name}"),
+            format!("crates/rocapin/target/release/{name}"),
+        ] {
+            let candidate = root.join(rel);
+            if candidate.exists() {
+                return candidate;
+            }
+        }
     }
     std::path::PathBuf::from(name)
 }
@@ -41,7 +56,7 @@ pub fn find_module<'a>(
 }
 
 // ---------------------------------------------------------------------------
-// 1. Rocartes (externo: lanza E:\anti\RocaToys\rocartes\target\release\Rocartes.exe)
+// 1. Rocartes (externo: lanza Rocartes.exe junto a RocaToys.exe)
 // ---------------------------------------------------------------------------
 struct RocartesModule;
 
@@ -74,12 +89,7 @@ impl RocaModule for RocartesModule {
     }
 
     fn run(&self, action: &str, _cfg: &ModuleConfig) -> Result<String, String> {
-        let local_exe = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("Rocartes.exe")));
-        let exe = local_exe
-            .filter(|p| p.exists())
-            .unwrap_or_else(|| std::path::PathBuf::from(r"E:\anti\RocaToys\rocartes\target\release\Rocartes.exe"));
+        let exe = sibling_exe("Rocartes.exe");
         let mut cmd = Command::new(exe);
         match action {
             "settings" => {
@@ -135,11 +145,6 @@ impl RocaModule for RocaPinModule {
 
     fn run(&self, _action: &str, _cfg: &ModuleConfig) -> Result<String, String> {
         let exe = sibling_exe("RocaPin.exe");
-        let exe = if exe.exists() {
-            exe
-        } else {
-            std::path::PathBuf::from(r"E:\anti\RocaToys\crates\rocapin\target\release\RocaPin.exe")
-        };
         Command::new(exe)
             .spawn()
             .map_err(|e| format!("No se pudo lanzar RocaPin.exe: {e}"))?;
