@@ -3,6 +3,10 @@ name = "roca-rename"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+name = "roca_rename"
+path = "src/lib.rs"
+
 [[bin]]
 name = "RocaRename"
 path = "src/main.rs"

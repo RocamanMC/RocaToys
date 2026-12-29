@@ -228,14 +228,19 @@ fn to_wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
 }
 
-pub fn register_context_menu() -> Result<(), String> {
+pub fn register_context_menu(embedded: bool) -> Result<(), String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("No se pudo obtener la ruta del exe: {e}"))?;
     let exe_str = exe.to_string_lossy();
     let base = r"Software\Classes\*\shell\RocaRename";
+    let cmd = if embedded {
+        format!("\"{exe_str}\" --rename \"%1\"")
+    } else {
+        format!("\"{exe_str}\" \"%1\"")
+    };
     set_reg_value(base, "", "Renombrar en lote")?;
     set_reg_value(base, "Icon", &format!("\"{exe_str}\",0"))?;
-    set_reg_value(&format!(r"{base}\command"), "", &format!("\"{exe_str}\" \"%1\""))?;
+    set_reg_value(&format!(r"{base}\command"), "", &cmd)?;
     Ok(())
 }
 

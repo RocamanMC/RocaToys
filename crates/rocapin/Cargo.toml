@@ -4,13 +4,22 @@ version = "0.1.0"
 edition = "2021"
 description = "Utilidad ligera para Windows: Always on Top con auto-restauración"
 
+[lib]
+name = "rocapin"
+path = "src/lib.rs"
+
 [[bin]]
 name = "RocaPin"
 path = "src/main.rs"
+required-features = ["standalone"]
+
+[features]
+default = []
+standalone = ["dep:tray-icon", "dep:muda"]
 
 [dependencies]
-tray-icon = "0.19"
-muda = "0.15"
+tray-icon = { version = "0.19", optional = true }
+muda = { version = "0.15", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 

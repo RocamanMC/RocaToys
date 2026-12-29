@@ -25,15 +25,20 @@ pub(crate) const TEXT: u32 = 0xfafafa; // neutral-10
 // BUTTON_* shades with light text. Values are OKLCH hue 4 at L 0.70 / 0.50 / 0.44 / 0.54.
 pub(crate) const ACCENT: u32 = 0x1cf58b;
 pub(crate) const ACCENT_TEXT: u32 = 0x0b1911;
+#[allow(dead_code)]
 pub(crate) const BUTTON_TOP: u32 = 0x1cf58b;
+#[allow(dead_code)]
 pub(crate) const BUTTON_BOTTOM: u32 = 0x39f05a;
+#[allow(dead_code)]
 pub(crate) const BUTTON_HOVER: u32 = 0x4ff79e;
+#[allow(dead_code)]
 pub(crate) const BUTTON_PRESSED: u32 = 0x15c972;
 pub(crate) const BURGUNDY: u32 = 0x0f2e1f;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ThemeColors {
     pub(crate) accent: u32,
+    #[allow(dead_code)]
     pub(crate) accent_rgb: [u8; 3],
     pub(crate) accent_text: u32,
     pub(crate) button_top: u32,

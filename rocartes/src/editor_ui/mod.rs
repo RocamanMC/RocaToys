@@ -18,7 +18,7 @@ mod panels;
 use crate::edit::{Background, Editor, Kind, Pt, Rect, RedactStyle, Shape, pt};
 use crate::render::{self, Format, PRESETS};
 use crate::settings::OcrEngine;
-use crate::ui::{ACCENT, BG, DOT, TEXT, UI_FONT};
+use crate::ui::{BG, DOT, TEXT, UI_FONT};
 use actions::Action;
 use canvas::rgb_to_hsv;
 use gpui::prelude::*;
@@ -571,6 +571,8 @@ enum Drag {
     Slider(Probe),
     /// Color picker: scrubbing across pixels before releasing to commit.
     Sample,
+    /// Marquee selection box (start, current) in oriented image space.
+    Marquee(Pt, Pt),
 }
 
 type PreviewJob = Box<dyn FnOnce() -> Arc<RenderImage> + Send>;
@@ -605,6 +607,8 @@ pub struct EditorView {
     aspect: usize,
     format: Format,
     selected: Option<usize>,
+    /// Additional shapes selected via marquee box or Shift+click.
+    selected_multi: Vec<usize>,
     /// Text shape receiving keyboard and IME input; its edit is one undo step.
     typing: Option<TextEdit>,
     drag: Drag,
@@ -688,6 +692,7 @@ impl EditorView {
             aspect: 0,
             format: Format::Png,
             selected: None,
+            selected_multi: Vec::new(),
             typing: None,
             drag: Drag::None,
             zoom: None,
@@ -1129,6 +1134,7 @@ impl EditorView {
         }
         if tool != self.tool && tool != Tool::Select {
             self.selected = None;
+            self.selected_multi.clear();
         }
         self.sampling_return = None;
         self.hover_sample = None;

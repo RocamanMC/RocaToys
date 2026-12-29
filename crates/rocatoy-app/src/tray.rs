@@ -2,6 +2,7 @@ use rocatoy_core::{ModuleConfig, RocaConfig, RocaModule, parse_hotkey, register_
 use std::cell::RefCell;
 use std::process::Command;
 use std::ptr::{null, null_mut};
+use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{
@@ -11,7 +12,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
 };
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_GUID, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
@@ -19,12 +21,24 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     LoadImageW, MF_CHECKED, MF_ENABLED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
     PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, TPM_NONOTIFY,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CONTEXTMENU,
-    WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+    WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
 };
 
 const TRAY_MSG: u32 = WM_APP + 1;
 pub const RELOAD_MSG: u32 = WM_APP + 2;
+pub const PIN_TOGGLE_MSG: u32 = WM_APP + 3;
+pub const MONITOR_DASHBOARD_MSG: u32 = WM_APP + 4;
+pub const MONITOR_SETTINGS_MSG: u32 = WM_APP + 5;
 pub const CLASS_NAME: &str = "RocaToys.TrayWindow";
+
+/// GUID único para que Windows 11 trate el icono de RocaToys de forma totalmente
+/// independiente del icono de RocaMonitor (aunque compartan el mismo `.exe`).
+const TRAY_GUID: GUID = GUID {
+    data1: 0x7A4B9C10,
+    data2: 0x3D2E,
+    data3: 0x4F81,
+    data4: [0x9A, 0x12, 0x55, 0xB8, 0x01, 0x7C, 0x22, 0x01],
+};
 
 const CMD_SETTINGS: usize = 1;
 const CMD_STARTUP: usize = 2;
@@ -65,6 +79,16 @@ pub fn notify_reload() {
 }
 
 fn open_settings() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SW_RESTORE, ShowWindow};
+    let title = wide("RocaToys — Ajustes");
+    unsafe {
+        let hwnd = FindWindowW(null(), title.as_ptr());
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, SW_RESTORE);
+            SetForegroundWindow(hwnd);
+            return;
+        }
+    }
     if let Ok(exe) = std::env::current_exe() {
         let _ = Command::new(exe).arg("--settings").spawn();
     }
@@ -184,9 +208,19 @@ fn show_menu(hwnd: HWND) {
                 STATE.with(|cell| {
                     if let Some(state) = cell.borrow_mut().as_mut() {
                         if let Some(m) = state.modules.get(idx) {
-                            let id = m.meta().id.to_owned();
-                            let entry = state.cfg.modules.entry(id).or_insert_with(ModuleConfig::default);
+                            let id = m.meta().id;
+                            let entry = state.cfg.modules.entry(id.to_owned()).or_insert_with(ModuleConfig::default);
                             entry.enabled = !entry.enabled;
+                            if id == "rocapin" && !entry.enabled {
+                                rocapin::service::unpin_all_and_pause();
+                            }
+                            if id == "rocamonitor" {
+                                if entry.enabled {
+                                    roca_monitor::service::start();
+                                } else {
+                                    roca_monitor::service::stop();
+                                }
+                            }
                             let _ = state.cfg.save();
                             apply_config(state);
                         }
@@ -213,7 +247,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         TRAY_MSG => match lp as u32 {
             WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(hwnd),
-            WM_LBUTTONDBLCLK => open_settings(),
+            WM_LBUTTONUP => open_settings(),
             _ => {}
         },
         WM_HOTKEY => {
@@ -225,10 +259,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     return;
                 };
                 if let Some(m) = state.modules.get(binding.module_idx) {
-                    let mcfg = state.cfg.modules.get(m.meta().id).cloned().unwrap_or_default();
-                    let _ = m.run(binding.hotkey_id, &mcfg);
+                    if m.meta().id == "rocapin" {
+                        rocapin::service::toggle_pin();
+                    } else {
+                        let mcfg = state.cfg.modules.get(m.meta().id).cloned().unwrap_or_default();
+                        let _ = m.run(binding.hotkey_id, &mcfg);
+                    }
                 }
             });
+            return 0;
+        }
+        PIN_TOGGLE_MSG => {
+            rocapin::service::toggle_pin();
+            return 0;
+        }
+        MONITOR_DASHBOARD_MSG => {
+            roca_monitor::service::show_dashboard();
+            return 0;
+        }
+        MONITOR_SETTINGS_MSG => {
+            roca_monitor::service::show_settings();
             return 0;
         }
         RELOAD_MSG => {
@@ -236,13 +286,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if let Some(state) = cell.borrow_mut().as_mut() {
                     let mut cfg = RocaConfig::load();
                     cfg.sync_with_registry(&state.modules);
+                    let pin_enabled = cfg.is_enabled("rocapin");
+                    let mon_enabled = cfg.is_enabled("rocamonitor");
                     state.cfg = cfg;
                     apply_config(state);
+                    if pin_enabled {
+                        rocapin::service::reload_config();
+                    } else {
+                        rocapin::service::unpin_all_and_pause();
+                    }
+                    if mon_enabled {
+                        roca_monitor::service::start();
+                        roca_monitor::service::reload_config();
+                    } else {
+                        roca_monitor::service::stop();
+                    }
                 }
             });
             return 0;
         }
         WM_DESTROY => {
+            rocapin::service::unpin_all_and_pause();
+            roca_monitor::service::stop();
             STATE.with(|cell| {
                 if let Some(mut state) = cell.borrow_mut().take() {
                     unregister_all(&mut state);
@@ -253,6 +318,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                         hWnd: hwnd,
                         uID: 1,
+                        uFlags: NIF_GUID,
+                        guidItem: TRAY_GUID,
                         ..Default::default()
                     };
                     unsafe { Shell_NotifyIconW(NIM_DELETE, &mut nid) };
@@ -268,9 +335,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 pub fn run() {
     unsafe {
+        let cls = wide(CLASS_NAME);
+        if !windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW(cls.as_ptr(), null()).is_null() {
+            return;
+        }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let hinst = GetModuleHandleW(null());
-        let cls = wide(CLASS_NAME);
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: hinst,
@@ -314,6 +384,10 @@ pub fn run() {
             bindings: Vec::new(),
         };
         apply_config(&mut state);
+        if state.cfg.is_enabled("rocamonitor") {
+            roca_monitor::service::start();
+        }
+        crate::ipc::start(hwnd as isize);
         STATE.with(|cell| *cell.borrow_mut() = Some(state));
 
         let icon = LoadImageW(hinst, 1 as *const u16, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
@@ -326,9 +400,10 @@ pub fn run() {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: hwnd,
             uID: 1,
-            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uFlags: NIF_GUID | NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage: TRAY_MSG,
             hIcon: hicon,
+            guidItem: TRAY_GUID,
             ..Default::default()
         };
         let tip = wide("RocaToys — Suite modular");

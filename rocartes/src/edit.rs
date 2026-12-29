@@ -297,34 +297,73 @@ impl Shape {
         }
     }
 
-    /// Resize handles: the box corners, or the arrow's two ends. Text and pen strokes only move.
+    /// Resize handles: the box corners (0..4) plus edge midpoints (4..8: top, right, bottom, left),
+    /// or the arrow's two ends. Text and pen strokes only move.
     pub fn handles(&self) -> Vec<Pt> {
         match &self.kind {
             Kind::Arrow(a, b) => vec![*a, *b],
-            _ => self.rect().map(|r| r.corners().to_vec()).unwrap_or_default(),
+            _ => self
+                .rect()
+                .map(|r| {
+                    let c = r.corners();
+                    vec![
+                        c[0],
+                        c[1],
+                        c[2],
+                        c[3],
+                        pt(r.x + r.w * 0.5, r.y),
+                        pt(r.right(), r.y + r.h * 0.5),
+                        pt(r.x + r.w * 0.5, r.bottom()),
+                        pt(r.x, r.y + r.h * 0.5),
+                    ]
+                })
+                .unwrap_or_default(),
         }
     }
 
-    /// Moves handle `index` (from [`Shape::handles`]) from its drag-start corner `from` to `p`,
-    /// keeping a box's opposite corner `fixed`. Image layers keep their bitmap aspect ratio, so a
-    /// picture never stretches, and stay within [`LAYER_MAX`] times `orient.size()`.
+    /// Moves handle `index` (from [`Shape::handles`]) from its drag-start point `from` to `p`,
+    /// keeping a box's opposite corner/edge `fixed`. Edge handles (4..8) resize along a single axis.
+    /// Image layers keep their bitmap aspect ratio, so a picture never stretches, and stay within
+    /// [`LAYER_MAX`] times `orient.size()`.
     pub fn drag_handle(&mut self, index: usize, fixed: Pt, from: Pt, p: Pt, orient: Orient) {
         match &mut self.kind {
             Kind::Arrow(a, b) => *(if index == 0 { a } else { b }) = p,
             Kind::Rectangle(r) | Kind::Highlight(r) | Kind::Redact(r, ..) | Kind::Spotlight(r) => {
-                *r = Rect::spanning(fixed, p);
+                *r = match index {
+                    4 => Rect::spanning(pt(r.x, fixed.y), pt(r.right(), p.y)),
+                    5 => Rect::spanning(pt(fixed.x, r.y), pt(p.x, r.bottom())),
+                    6 => Rect::spanning(pt(r.x, fixed.y), pt(r.right(), p.y)),
+                    7 => Rect::spanning(pt(fixed.x, r.y), pt(p.x, r.bottom())),
+                    _ => Rect::spanning(fixed, p),
+                };
             }
             Kind::Image(r, layer) => {
                 // Derive the ratio from the source bitmap (swapped on odd quarter turns) so
                 // whole-pixel snapping on commit cannot drift the aspect ratio across resizes.
-                // Scale relative to the grabbed corner's starting box so a dimension clamped to
-                // 1 px on commit cannot cause a jump on the next drag; the 4 px floor keeps the
-                // ratio from collapsing at zero size, and the cap comes last so neither side can
-                // pass LAYER_MAX times the image.
                 let (lw, lh) = layer.0.dimensions();
                 let (lw, lh) = if orient.turns % 2 == 1 { (lh, lw) } else { (lw, lh) };
                 let aspect = lw.max(1) as f32 / lh.max(1) as f32;
                 let image = orient.size();
+                if (4..=7).contains(&index) {
+                    let widest = (LAYER_MAX * image.0).min(LAYER_MAX * image.1 * aspect);
+                    let horizontal = matches!(index, 5 | 7);
+                    let (w, h) = if horizontal {
+                        let nw = (p.x - fixed.x).abs().max(4.).min(widest);
+                        (nw, nw / aspect)
+                    } else {
+                        let nh = (p.y - fixed.y).abs().max(4.).min(widest / aspect);
+                        (nh * aspect, nh)
+                    };
+                    let cx = r.x + r.w * 0.5;
+                    let cy = r.y + r.h * 0.5;
+                    *r = match index {
+                        4 => Rect::spanning(pt(cx - w * 0.5, fixed.y), pt(cx + w * 0.5, fixed.y - h)),
+                        6 => Rect::spanning(pt(cx - w * 0.5, fixed.y), pt(cx + w * 0.5, fixed.y + h)),
+                        5 => Rect::spanning(pt(fixed.x, cy - h * 0.5), pt(fixed.x + w, cy + h * 0.5)),
+                        _ => Rect::spanning(pt(fixed.x, cy - h * 0.5), pt(fixed.x - w, cy + h * 0.5)),
+                    };
+                    return;
+                }
                 let (dx, dy) = (p.x - fixed.x, p.y - fixed.y);
                 let (start_w, start_h) = ((from.x - fixed.x).abs(), (from.y - fixed.y).abs());
                 let raw_w = if start_w > 0. && start_h > 0. {

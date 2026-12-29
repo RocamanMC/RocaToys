@@ -12,12 +12,24 @@ winresource = "0.1"
 
 [dependencies]
 rocatoy-core = { path = "../rocatoy-core" }
+roca-color = { path = "../roca-color" }
+roca-locksmith = { path = "../roca-locksmith" }
+roca-rename = { path = "../roca-rename" }
+rocapin = { path = "../rocapin" }
+roca-monitor = { path = "../roca-monitor" }
 gpui = { version = "0.2.2", default-features = false }
 serde_json = "1"
+tao = "0.33"
+wry = "0.51"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
     "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Pipes",
+    "Win32_System_Variant",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",

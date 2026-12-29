@@ -4,7 +4,7 @@ use super::actions::Action;
 use super::canvas::is_light;
 use super::*;
 use crate::ui::{
-    ACCENT, ACCENT_TEXT, BG, EDGE, FOCUS, HOVER, MONO_FONT, MUTED, PRESSED, QUIET, RAISED, SUBTLE, TEXT, TRACK, Tip,
+    ACCENT_TEXT, BG, EDGE, FOCUS, HOVER, MONO_FONT, MUTED, PRESSED, QUIET, RAISED, SUBTLE, TEXT, TRACK, Tip,
     divider, divider_h, icon_svg, panel, platform_keys, primary_fill, quiet, raised,
 };
 

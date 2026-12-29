@@ -7,7 +7,7 @@
 //! talks to the platform (the Run key, LaunchAgents) rather than to the settings file.
 
 use crate::ui::{
-    ACCENT, BG, CaptureShortcut, EDGE, FOCUS, HOVER, MONO_FONT, PRESSED, QUIET, RAISED, SUBTLE, TEXT, UI_FONT,
+    CaptureShortcut, EDGE, FOCUS, HOVER, MONO_FONT, PRESSED, QUIET, RAISED, SUBTLE, TEXT, UI_FONT,
     icon_svg, switch,
 };
 use crate::settings::{self, OcrEngine, Quick, Settings, Trigger};

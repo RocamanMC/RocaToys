@@ -13,9 +13,12 @@ pub fn register_all() -> Vec<Box<dyn RocaModule>> {
         Box::new(RocaPinModule),
         Box::new(VmPasteModule),
         Box::new(PlainPasteModule),
-        Box::new(ImageResizerModule),
+        Box::new(RocaConverterModule),
         Box::new(FileLocksmithModule),
         Box::new(BatchRenameModule),
+        Box::new(PeekModule),
+        Box::new(RocaTraductorModule),
+        Box::new(RocaMonitorModule),
     ]
 }
 
@@ -109,7 +112,7 @@ impl RocaModule for RocartesModule {
 }
 
 // ---------------------------------------------------------------------------
-// 2. RocaPin (externo: lanza rocapin.exe — Always on Top con auto-restauración)
+// 2. RocaPin (nativo integrado dentro de RocaToys.exe)
 // ---------------------------------------------------------------------------
 struct RocaPinModule;
 
@@ -118,9 +121,9 @@ impl RocaModule for RocaPinModule {
         ModuleMeta {
             id: "rocapin",
             name: "RocaPin",
-            description: "Always on Top mejorado con auto-restauración y modo semitransparente.",
+            description: "Always on Top mejorado con auto-restauración, bordes y efectos integrados.",
             category: "Ventanas",
-            kind: ModuleKind::External,
+            kind: ModuleKind::Native,
             enabled_by_default: true,
             ready: true,
         }
@@ -134,21 +137,18 @@ impl RocaModule for RocaPinModule {
         }]
     }
 
-    fn option_defs(&self) -> Vec<OptionDef> {
-        vec![OptionDef {
-            id: "auto_restore",
-            label: "Auto-restaurar si pierde Always on Top",
-            kind: OptionKind::Toggle,
-            default_value: OptionValue::Bool(true),
-        }]
-    }
-
     fn run(&self, _action: &str, _cfg: &ModuleConfig) -> Result<String, String> {
-        let exe = sibling_exe("RocaPin.exe");
-        Command::new(exe)
-            .spawn()
-            .map_err(|e| format!("No se pudo lanzar RocaPin.exe: {e}"))?;
-        Ok("RocaPin abierto".to_owned())
+        use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_APP};
+        const PIN_TOGGLE_MSG: u32 = WM_APP + 3;
+        let cls: Vec<u16> = "RocaToys.TrayWindow\0".encode_utf16().collect();
+        unsafe {
+            let hwnd = FindWindowW(cls.as_ptr(), std::ptr::null());
+            if !hwnd.is_null() {
+                PostMessageW(hwnd, PIN_TOGGLE_MSG, 0, 0);
+                return Ok("Ventana fijada / desfijada".to_owned());
+            }
+        }
+        Err("RocaToys no está ejecutándose en la bandeja".to_owned())
     }
 }
 
@@ -319,26 +319,34 @@ fn paste_plain_text() -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Image Resizer + Conversor (pendiente Fase 5)
+// 5. RocaConverter (externo: RocaConverter.exe)
 // ---------------------------------------------------------------------------
-struct ImageResizerModule;
+struct RocaConverterModule;
 
-impl RocaModule for ImageResizerModule {
+impl RocaModule for RocaConverterModule {
     fn meta(&self) -> ModuleMeta {
         ModuleMeta {
-            id: "image-resizer",
-            name: "Image Resizer",
-            description: "Redimensiona, comprime y convierte en lote (PNG, JPG, WEBP, AVIF).",
+            id: "roca-converter",
+            name: "RocaConverter",
+            description: "Conversor universal (imagen, audio, vídeo, PDF, MD, Office) y redimensionador.",
             category: "Archivos",
-            kind: ModuleKind::Native,
+            kind: ModuleKind::External,
             enabled_by_default: true,
-            ready: false,
+            ready: true,
         }
+    }
+
+    fn run(&self, _action: &str, _cfg: &ModuleConfig) -> Result<String, String> {
+        let exe = sibling_exe("RocaConverter.exe");
+        Command::new(exe)
+            .spawn()
+            .map_err(|e| format!("No se pudo lanzar RocaConverter.exe: {e}"))?;
+        Ok("RocaConverter abierto".to_owned())
     }
 }
 
 // ---------------------------------------------------------------------------
-// 6. Desbloqueador ("¿Qué bloquea esto?" — externo: RocaLocksmith.exe)
+// 6. Desbloqueador ("¿Qué bloquea esto?" — integrado en RocaToys.exe --locksmith)
 // ---------------------------------------------------------------------------
 struct FileLocksmithModule;
 
@@ -349,23 +357,25 @@ impl RocaModule for FileLocksmithModule {
             name: "Desbloqueador",
             description: "¿Qué bloquea esto? Muestra qué proceso retiene un archivo o carpeta y lo cierra.",
             category: "Archivos",
-            kind: ModuleKind::External,
+            kind: ModuleKind::Native,
             enabled_by_default: true,
             ready: true,
         }
     }
 
     fn run(&self, _action: &str, _cfg: &ModuleConfig) -> Result<String, String> {
-        let exe = sibling_exe("RocaLocksmith.exe");
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("No se pudo resolver RocaToys.exe: {e}"))?;
         Command::new(exe)
+            .arg("--locksmith")
             .spawn()
-            .map_err(|e| format!("No se pudo lanzar RocaLocksmith.exe: {e}"))?;
+            .map_err(|e| format!("No se pudo abrir Desbloqueador: {e}"))?;
         Ok("Desbloqueador abierto".to_owned())
     }
 }
 
 // ---------------------------------------------------------------------------
-// 7. Color Picker directo (externo: RocaColor.exe)
+// 7. Color Picker directo (integrado en RocaToys.exe --color)
 // ---------------------------------------------------------------------------
 struct ColorPickerModule;
 
@@ -376,7 +386,7 @@ impl RocaModule for ColorPickerModule {
             name: "Color Picker",
             description: "Lupa y cuentagotas directo. Copia HEX, RGB, HSL y Tailwind con historial.",
             category: "Captura y color",
-            kind: ModuleKind::External,
+            kind: ModuleKind::Native,
             enabled_by_default: true,
             ready: true,
         }
@@ -391,19 +401,21 @@ impl RocaModule for ColorPickerModule {
     }
 
     fn run(&self, action: &str, _cfg: &ModuleConfig) -> Result<String, String> {
-        let exe = sibling_exe("RocaColor.exe");
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("No se pudo resolver RocaToys.exe: {e}"))?;
         let mut cmd = Command::new(exe);
+        cmd.arg("--color");
         if action == "history" {
             cmd.arg("--history");
         }
         cmd.spawn()
-            .map_err(|e| format!("No se pudo lanzar RocaColor.exe: {e}"))?;
+            .map_err(|e| format!("No se pudo abrir Color Picker: {e}"))?;
         Ok("Color Picker abierto".to_owned())
     }
 }
 
 // ---------------------------------------------------------------------------
-// 8. Renombrador en lote (externo: RocaRename.exe)
+// 8. Renombrador en lote (integrado en RocaToys.exe --rename)
 // ---------------------------------------------------------------------------
 struct BatchRenameModule;
 
@@ -414,17 +426,210 @@ impl RocaModule for BatchRenameModule {
             name: "Renombrador en lote",
             description: "Numera, busca/reemplaza y limpia varios archivos con vista previa y deshacer.",
             category: "Archivos",
-            kind: ModuleKind::External,
+            kind: ModuleKind::Native,
             enabled_by_default: true,
             ready: true,
         }
     }
 
     fn run(&self, _action: &str, _cfg: &ModuleConfig) -> Result<String, String> {
-        let exe = sibling_exe("RocaRename.exe");
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("No se pudo resolver RocaToys.exe: {e}"))?;
         Command::new(exe)
+            .arg("--rename")
             .spawn()
-            .map_err(|e| format!("No se pudo lanzar RocaRename.exe: {e}"))?;
+            .map_err(|e| format!("No se pudo abrir Renombrador: {e}"))?;
         Ok("Renombrador abierto".to_owned())
     }
+}
+
+// ---------------------------------------------------------------------------
+// 9. Peek (vista rápida nativa dentro de RocaToys.exe --peek)
+// ---------------------------------------------------------------------------
+struct PeekModule;
+
+impl RocaModule for PeekModule {
+    fn meta(&self) -> ModuleMeta {
+        ModuleMeta {
+            id: "peek",
+            name: "Peek",
+            description: "Vista rápida de archivos seleccionados en el Explorador (imágenes, texto, código).",
+            category: "Archivos",
+            kind: ModuleKind::Native,
+            enabled_by_default: true,
+            ready: true,
+        }
+    }
+
+    fn hotkey_defs(&self) -> &'static [HotkeyDef] {
+        &[HotkeyDef {
+            id: "toggle_peek",
+            label: "Vista rápida del archivo seleccionado",
+            default_shortcut: "Ctrl+Espacio",
+        }]
+    }
+
+    fn run(&self, _action: &str, _cfg: &ModuleConfig) -> Result<String, String> {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("No se pudo resolver RocaToys.exe: {e}"))?;
+        let mut cmd = Command::new(exe);
+        cmd.arg("--peek");
+        // Capturamos la selección del Explorador AHORA (antes de lanzar el proceso hijo
+        // y que pueda cambiar el foco).
+        if let Some(selected) = grab_explorer_selection() {
+            cmd.arg(selected);
+        }
+        cmd.spawn()
+            .map_err(|e| format!("No se pudo abrir Peek: {e}"))?;
+        Ok("Peek abierto".to_owned())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 10. RocaTraductor (externo on-demand: RocaTraductor.exe en dist\)
+// ---------------------------------------------------------------------------
+struct RocaTraductorModule;
+
+impl RocaModule for RocaTraductorModule {
+    fn meta(&self) -> ModuleMeta {
+        ModuleMeta {
+            id: "rocatraductor",
+            name: "RocaTraductor",
+            description: "Traducción de pantalla in-situ (con modo en vivo), recorte OCR y selección.",
+            category: "Captura y color",
+            kind: ModuleKind::External,
+            enabled_by_default: true,
+            ready: true,
+        }
+    }
+
+    fn hotkey_defs(&self) -> &'static [HotkeyDef] {
+        &[
+            HotkeyDef {
+                id: "insitu",
+                label: "Traducción in-situ (pantalla)",
+                default_shortcut: "Ctrl+Alt+W",
+            },
+            HotkeyDef {
+                id: "snip",
+                label: "Recorte OCR y traducir",
+                default_shortcut: "Ctrl+Alt+T",
+            },
+            HotkeyDef {
+                id: "selection",
+                label: "Traducir selección",
+                default_shortcut: "Ctrl+Alt+D",
+            },
+        ]
+    }
+
+    fn run(&self, action: &str, _cfg: &ModuleConfig) -> Result<String, String> {
+        let exe = sibling_exe("RocaTraductor.exe");
+        let mut cmd = Command::new(exe);
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let dir = std::path::PathBuf::from(appdata).join("RocaToys");
+            let _ = std::fs::create_dir_all(&dir);
+            cmd.arg("--config").arg(dir.join("rocatraductor.json"));
+        }
+        match action {
+            "insitu" => {
+                cmd.arg("--insitu-once");
+            }
+            "snip" => {
+                cmd.arg("--snip-once");
+            }
+            "selection" => {
+                cmd.arg("--translate-selection-once");
+            }
+            "settings" | "show" | "ui" | _ => {
+                cmd.arg("--show");
+            }
+        }
+        cmd.spawn()
+            .map_err(|e| format!("No se pudo lanzar RocaTraductor.exe: {e}"))?;
+        Ok("RocaTraductor abierto".to_owned())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 11. RocaMonitor (nativo integrado dentro de RocaToys.exe)
+// ---------------------------------------------------------------------------
+struct RocaMonitorModule;
+
+impl RocaModule for RocaMonitorModule {
+    fn meta(&self) -> ModuleMeta {
+        ModuleMeta {
+            id: "rocamonitor",
+            name: "RocaMonitor",
+            description: "Monitor ligero de CPU, RAM y GPU en tiempo real con panel y alertas.",
+            category: "Sistema",
+            kind: ModuleKind::Native,
+            enabled_by_default: true,
+            ready: true,
+        }
+    }
+
+    fn run(&self, action: &str, _cfg: &ModuleConfig) -> Result<String, String> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_APP};
+        const MONITOR_DASHBOARD_MSG: u32 = WM_APP + 4;
+        const MONITOR_SETTINGS_MSG: u32 = WM_APP + 5;
+        let msg = if action == "settings" {
+            MONITOR_SETTINGS_MSG
+        } else {
+            MONITOR_DASHBOARD_MSG
+        };
+        let cls: Vec<u16> = "RocaToys.TrayWindow\0".encode_utf16().collect();
+        unsafe {
+            let hwnd = FindWindowW(cls.as_ptr(), std::ptr::null());
+            if !hwnd.is_null() {
+                PostMessageW(hwnd, msg, 0, 0);
+                return Ok("Panel de RocaMonitor abierto".to_owned());
+            }
+        }
+        Err("RocaToys no está ejecutándose en la bandeja".to_owned())
+    }
+}
+
+fn grab_explorer_selection() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let fg = unsafe { GetForegroundWindow() };
+    let mut class_buf = [0u16; 128];
+    let len = unsafe { GetClassNameW(fg, class_buf.as_mut_ptr(), class_buf.len() as i32) };
+    let class_name = if len > 0 {
+        String::from_utf16_lossy(&class_buf[..len as usize])
+    } else {
+        String::new()
+    };
+
+    if !matches!(class_name.as_str(), "CabinetWClass" | "ExploreWClass") {
+        return None;
+    }
+    let hwnd_val = fg as isize;
+    let script = format!(
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+         $shell = New-Object -ComObject Shell.Application; \
+         foreach ($w in $shell.Windows()) {{ \
+           if ([int64]$w.HWND -eq {hwnd_val}) {{ \
+             $sel = $w.Document.SelectedItems(); \
+             if ($sel -and $sel.Count -gt 0) {{ Write-Output $sel.Item(0).Path; break }} \
+           }} \
+         }}"
+    );
+    let out = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &script,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if text.is_empty() { None } else { Some(text) }
 }

@@ -3,6 +3,10 @@ name = "roca-locksmith"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+name = "roca_locksmith"
+path = "src/lib.rs"
+
 [[bin]]
 name = "RocaLocksmith"
 path = "src/main.rs"

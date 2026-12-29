@@ -61,6 +61,11 @@ impl Default for Config {
 
 impl Config {
     pub fn config_path() -> PathBuf {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let dir = PathBuf::from(appdata).join("RocaToys");
+            let _ = fs::create_dir_all(&dir);
+            return dir.join("rocapin.json");
+        }
         let mut path = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
         path.set_file_name("rocapin.config.json");
         path

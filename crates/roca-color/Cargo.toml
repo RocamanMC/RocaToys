@@ -3,6 +3,10 @@ name = "roca-color"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+name = "roca_color"
+path = "src/lib.rs"
+
 [[bin]]
 name = "RocaColor"
 path = "src/main.rs"

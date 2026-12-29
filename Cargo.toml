@@ -6,6 +6,7 @@ members = [
     "crates/roca-locksmith",
     "crates/roca-color",
     "crates/roca-rename",
+    "crates/roca-monitor",
 ]
 exclude = ["rocartes", "crates/rocapin"]
 
@@ -13,3 +14,9 @@ exclude = ["rocartes", "crates/rocapin"]
 gpui = { path = "rocartes/vendor/gpui" }
 image = { path = "rocartes/vendor/image" }
 exr = { path = "rocartes/vendor/exr" }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true

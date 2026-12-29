@@ -4,7 +4,7 @@ use super::actions::{Action, parse_hex};
 use super::canvas::{hsv_to_rgb, ocr_panel_left};
 use super::*;
 use crate::ui::{
-    ACCENT, EDGE, FOCUS, HOVER, MONO_FONT, MUTED, PRESSED, QUIET, RAISED, SUBTLE, TEXT, icon_svg, panel, platform_keys,
+    EDGE, FOCUS, HOVER, MONO_FONT, MUTED, PRESSED, QUIET, RAISED, SUBTLE, TEXT, icon_svg, panel, platform_keys,
     primary_fill,
 };
 

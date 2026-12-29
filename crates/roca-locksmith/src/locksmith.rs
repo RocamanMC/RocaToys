@@ -203,11 +203,15 @@ pub fn kill_process(pid: u32) -> Result<(), String> {
 }
 
 /// Registra "¿Qué bloquea esto?" en el menú contextual de HKCU (sin admin).
-pub fn register_context_menu() -> Result<(), String> {
+pub fn register_context_menu(embedded: bool) -> Result<(), String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("No se pudo obtener la ruta del exe: {e}"))?;
     let exe_str = exe.to_string_lossy();
-    let cmd = format!("\"{exe_str}\" \"%1\"");
+    let cmd = if embedded {
+        format!("\"{exe_str}\" --locksmith \"%1\"")
+    } else {
+        format!("\"{exe_str}\" \"%1\"")
+    };
 
     for base in [
         r"Software\Classes\*\shell\RocaLocksmith",

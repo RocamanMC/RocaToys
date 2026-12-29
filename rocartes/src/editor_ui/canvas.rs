@@ -66,7 +66,7 @@ impl Drag {
             Drag::None | Drag::Sample => return None,
             Drag::Move(..) | Drag::CropMove(_) => CursorStyle::ClosedHand,
             Drag::Handle(_, _, _, _, cursor) | Drag::CropCorner { cursor, .. } => cursor,
-            Drag::Slider(Probe::Shade) | Drag::Create(_) => CursorStyle::Crosshair,
+            Drag::Slider(Probe::Shade) | Drag::Create(_) | Drag::Marquee(..) => CursorStyle::Crosshair,
             Drag::Slider(_) | Drag::CropEdge(CropEdge::Vertical { .. }) => CursorStyle::ResizeLeftRight,
             Drag::CropEdge(CropEdge::Horizontal { .. }) => CursorStyle::ResizeUpDown,
         })
@@ -194,8 +194,25 @@ impl EditorView {
         }
         let handles = self.model.oriented(index).handles();
         let h = handles.iter().position(|c| (c.x - p.x).abs() <= reach && (c.y - p.y).abs() <= reach)?;
-        let fixed = handles[(h + handles.len() / 2) % handles.len()];
-        let cursor = if handles.len() == 2 { CursorStyle::Crosshair } else { diagonal(h) };
+        let (fixed, cursor) = if handles.len() == 2 {
+            (handles[1 - h], CursorStyle::Crosshair)
+        } else if h < 4 {
+            (handles[(h + 2) % 4], diagonal(h))
+        } else {
+            // Edge handles: 4=top<->6=bottom, 5=right<->7=left
+            let opp = match h {
+                4 => 6,
+                5 => 7,
+                6 => 4,
+                _ => 5,
+            };
+            let cur = if matches!(h, 4 | 6) {
+                CursorStyle::ResizeUpDown
+            } else {
+                CursorStyle::ResizeLeftRight
+            };
+            (handles[opp], cur)
+        };
         Some(Drag::Handle(index, h, fixed, handles[h], cursor))
     }
 
@@ -262,14 +279,33 @@ impl EditorView {
                 let is_text = |i: usize| matches!(self.model.doc().shapes[i].kind, Kind::Text(..));
                 match (self.tool, hit) {
                     (Tool::Select, Some(i)) => {
-                        self.selected = Some(i);
+                        let in_group = self.selected == Some(i) || self.selected_multi.contains(&i);
+                        if event.modifiers.shift {
+                            if self.selected == Some(i) {
+                                self.selected = self.selected_multi.pop();
+                            } else if let Some(pos) = self.selected_multi.iter().position(|&x| x == i) {
+                                self.selected_multi.remove(pos);
+                            } else if self.selected.is_some() {
+                                self.selected_multi.push(i);
+                            } else {
+                                self.selected = Some(i);
+                            }
+                        } else if !in_group {
+                            self.selected = Some(i);
+                            self.selected_multi.clear();
+                        }
                         if event.click_count == 2 && is_text(i) {
+                            self.selected_multi.clear();
                             self.begin_typing(i, window);
                         } else if self.typing_index() != Some(i) {
                             self.drag = Drag::Move(i, p);
                         }
                     }
-                    (Tool::Select, None) => self.selected = None,
+                    (Tool::Select, None) => {
+                        self.selected = None;
+                        self.selected_multi.clear();
+                        self.drag = Drag::Marquee(p, p);
+                    }
                     (Tool::Text, Some(i)) if is_text(i) => {
                         self.selected = Some(i);
                         if self.typing_index() != Some(i) {
@@ -362,9 +398,46 @@ impl EditorView {
             }
             Drag::Move(index, last) => {
                 let delta = p - last;
-                let shape = self.model.oriented(index).map(|q| q + delta);
-                self.model.set_oriented(index, &shape);
+                if self.selected_multi.is_empty() {
+                    let shape = self.model.oriented(index).map(|q| q + delta);
+                    self.model.set_oriented(index, &shape);
+                } else {
+                    let mut all = self.selected_multi.clone();
+                    if let Some(sel) = self.selected {
+                        if !all.contains(&sel) {
+                            all.push(sel);
+                        }
+                    }
+                    if !all.contains(&index) {
+                        all.push(index);
+                    }
+                    for i in all {
+                        if i < self.model.doc().shapes.len() {
+                            let shape = self.model.oriented(i).map(|q| q + delta);
+                            self.model.set_oriented(i, &shape);
+                        }
+                    }
+                }
                 self.drag = Drag::Move(index, p);
+            }
+            Drag::Marquee(start, _) => {
+                self.drag = Drag::Marquee(start, p);
+                let box_r = Rect::spanning(start, p);
+                let hits: Vec<usize> = (0..self.model.doc().shapes.len())
+                    .filter(|&i| {
+                        let b = self.model.oriented(i).bounds();
+                        b.x <= box_r.right() && b.right() >= box_r.x && b.y <= box_r.bottom() && b.bottom() >= box_r.y
+                    })
+                    .collect();
+                if let Some((&first, rest)) = hits.split_first() {
+                    self.selected = Some(first);
+                    self.selected_multi = rest.to_vec();
+                } else {
+                    self.selected = None;
+                    self.selected_multi.clear();
+                }
+                cx.notify();
+                return;
             }
             Drag::Handle(index, handle, fixed, from, _) => {
                 let mut shape = self.model.oriented(index);
@@ -441,8 +514,16 @@ impl EditorView {
                 }
                 return;
             }
+            Drag::Marquee(..) => {
+                cx.notify();
+                return;
+            }
             Drag::Move(index, _) | Drag::Handle(index, ..) => {
-                self.model.commit_placement(index);
+                if self.selected_multi.is_empty() {
+                    self.model.commit_placement(index);
+                } else {
+                    self.model.commit();
+                }
             }
             _ => self.model.commit(),
         }
@@ -624,6 +705,31 @@ impl EditorView {
                 out.push(handle(c));
             }
             return out;
+        }
+        if let Drag::Marquee(start, cur) = self.drag {
+            let mr = Rect::spanning(start, cur);
+            let mb = rect_view(mr);
+            let acc = crate::ui::accent();
+            out.push(
+                boxed(mb)
+                    .bg(rgba((acc << 8) | 0x26))
+                    .border_1()
+                    .border_color(rgba((acc << 8) | 0xd9))
+                    .rounded(px(2.))
+                    .into_any_element(),
+            );
+        }
+        for &extra in &self.selected_multi {
+            if extra < self.model.doc().shapes.len() && Some(extra) != self.selected {
+                let b = rect_view(self.model.oriented(extra).bounds());
+                out.push(
+                    boxed(Bounds::from_corners(b.origin - point(px(3.), px(3.)), b.bottom_right() + point(px(3.), px(3.))))
+                        .border_1()
+                        .border_color(rgba((crate::ui::accent() << 8) | 0xaa))
+                        .rounded(px(3.))
+                        .into_any_element(),
+                );
+            }
         }
         if let Some(index) = self.selected
             && index < self.model.doc().shapes.len()

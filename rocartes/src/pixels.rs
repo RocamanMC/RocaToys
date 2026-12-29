@@ -569,6 +569,7 @@ fn capture_hdr_monitors(bounds: RECT, dib: &mut [u8], hdr_displays: &[HdrDisplay
 }
 
 /// Draws an overlay-relative rectangle from the top-down screenshot, including across display devices.
+#[allow(dead_code)]
 pub fn draw_region(dc: HDC, area: RECT, stride_pixels: u32, pixels: &Screenshot) {
     let stride = stride_pixels as usize * 4;
     let rows = &pixels[area.top as usize * stride..area.bottom as usize * stride];
